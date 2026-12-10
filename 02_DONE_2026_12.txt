@@ -1,0 +1,1568 @@
+# Archives des tâches — décembre 2026
+
+### 2026-12-01 11:38:18 — Devis/factures : envoi, PDF public, notifications client et remise montant
+
+**Tâche**
+```
+En tant que responsable société je prépare un devis je l’enregistre 
+puis je le consulte et je le modifie sans enregistrer 
+dans la pop up de modification j’ai la main d’envoyer le devis au client 
+En cliquant sur envoyer, je constate que le pdf du devis n’as pas pris en compte mes modification (puisque je n’ai pas enregistré)
+
+c’est une confusion donc soit on interdit l’envoie si dans la pop up il y a eu une modification et pas d’enregistrement, soit en cliquant sur envoyé en lance un enregistrement implicite qui nous permettra de voir le bon PDF .
+
+je propose qu'on enregistre les modifications avant d'afficher le mail à envoyer.
+
+------------------
+
+En tant que responsable de société je n’ai pas la main de personnaliser l’email d’un devis au moment de la visualisation avant l’envoi 
+on doit pouvoir modifier le message à envoyer afin de rajouter d'autres messages perso.
+
+---------------------
+
+En consultant un mail de devis reçu je constate que le pdf que j’ai visualisé n’est pas joint au mail reçu 
+le client qui recoit le mail du devis / facture à valider / refuser, doit avoir un lien du fichier pdf dans la page web de validation.
+
+-------------------------
+
+A la suite de la validation ou rejet de la facture , le responsable n’est pas du tout avisé (pas de mail, pas de notification) 
+il faut donc envoyer un mail au client comme quoi il a validé ou refusé le devis / facture.
+-------------------------
+
+Pour la remise je pense qu’on avais convenu de garder les deux systèmes (pourcentage et valeur saisie) 
+donc il faut 2 radios btns pour choisir la façon de la remise.
+```
+
+**Enregistrement implicite avant l'envoi**
+- Frontend : au clic sur « Envoyer » depuis la fiche, les modifications courantes (mission,
+  TVA, remise + type, notes, lignes) sont enregistrées automatiquement (`billingApi.update`)
+  avant le chargement de l'aperçu email/PDF. Les lignes invalides bloquent l'envoi. Le PDF et
+  le mail utilisent donc les données à jour.
+
+**Email personnalisable**
+- Le modal d'envoi permet de modifier l'**objet** et le **corps HTML** (RichTextArea) avant
+  l'envoi. Le backend accepte `subject`/`body` personnalisés (`SendRequest`) ; à défaut, le
+  contenu généré (lien + code) est utilisé. L'objet est historisé.
+
+**PDF sur la page publique**
+- Nouvel endpoint public `GET /api/public/billing/{token}/pdf?code=…` (PDF généré, code
+  d'accès requis).
+- Bouton « Télécharger le PDF » sur les pages publiques devis/facture
+  (`PublicQuote.pdf` / `PublicInvoice.pdf`), avec le code saisi.
+
+**Notification après validation / rejet**
+- `validatePublic` et `rejectPublic` envoient :
+  - un email de confirmation au client (validé/rejeté, motif inclus en cas de rejet) ;
+  - un email aux responsables de la société (`RESPONSIBLE_SOC` actifs) : « Le client a
+    validé/rejeté le devis/facture … ».
+- Aucun doublon si le statut n'a pas changé.
+
+**Remise pourcentage ou montant**
+- Migration `V240` : `discount_type` (`PERCENT` par défaut / `AMOUNT`) ; `V241` élargit
+  `discount` à `NUMERIC(38,2)`.
+- Backend : calcul HT selon le type (pourcentage ou soustraction du montant), validations
+  adaptées, type propagé aux DTO (interne/public), PDF et duplication.
+- Frontend : 2 radios « Pourcentage » / « Montant » (création + fiche), libellé et borne
+  dynamiques, calcul des totaux selon le type ; affichage adapté sur la page publique.
+- Valeurs par défaut : pourcentage.
+
+**Tests exécutés**
+- Backend `mvn test` : **854 tests, 0 échec** (remise montant, duplication avec type, envoi
+  personnalisé, PDF public avec code, emails client + responsable après validation).
+- Frontend `npm.cmd test` : 69 fichiers / **606 tests OK** (enregistrement implicite avant
+  envoi, objet/corps personnalisés, PDF public, remise montant) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 14:04:30 — Clients/fournisseurs : société associée recherchable, champs société en lecture seule
+
+**Tâche**
+```
+form Client :
+
+enlever le champ "Société parente (société de travail)" ; car le client appartient à la société selected 
+enlever le champ adresse, car elle existe deja dans la societe associee.
+----
+lorsqu'on veut ajouter un client, on doit avoir un input de recherche en haut qui permet de filtrer la liste des societes associes. ensuite, on selectionne la bonne société associée.
+
+apres on rappelle tous les champs de cette societe en dessous de son nom en read only.
+
+------------
+
+faire de meme pour la form fournisseur
+```
+
+**Implémentation**
+- Champs « Société parente (société de travail) » retirés des formulaires client et
+  fournisseur (la relation reste rattachée à la société de travail par défaut côté backend).
+- Champ « Adresse » retiré du formulaire client : l'adresse est reprise de la société
+  associée lors de la sélection (et l'adresse existante est conservée en édition).
+- Champ « Société associée » : ajout d'un **input de recherche** au-dessus de la liste ; la
+  liste déroulante est filtrée en direct sur le nom de la société.
+- Après sélection, une **card en lecture seule** rappelle les champs de la société :
+  nom, gérant, SIRET, code NAF, site web et adresse.
+- Même comportement pour le formulaire **fournisseur** (sans le champ adresse inexistant).
+- Les champs nom, contacts (nom/email/téléphone, avec flags), notes et actif restent éditables.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **608 tests OK** (filtre des sociétés, sélection,
+  card société en lecture seule, absence des champs parent/adresse en client et fournisseur) ;
+  `lint` OK ; `build` OK.
+- Backend inchangé sur cette tâche (dernier `mvn test` : 854 tests, 0 échec).
+
+### 2026-12-01 14:44:07 — Clients/fournisseurs : société associée en lecture seule + case Edit
+
+**Tâche**
+```
+editer un client ou fournisseur :
+
+dans le champ "Societe associée" : mettre le nom dans un input en readonly. puis juste apres une case à cocher "Edit" : lorsqu'on click dessus, on affiche le champ "rechercher une societe" et la la liste des societe en dessous qui se filtre avec la recherche.
+
+si on decoche la case, le champ recherche et la liste disparaissent.
+
+par défaut c'est décochée.
+```
+
+**Implémentation**
+- Champ « Société associée » des formulaires client et fournisseur :
+  - nom de la société sélectionnée dans un **input readonly** ;
+  - case à cocher **Edit** juste après, **décochée par défaut** ;
+  - cochée : affichage du champ « Rechercher une société » et de la liste filtrée ;
+  - décochée : recherche et liste masquées.
+- La card de rappel des champs société (nom, gérant, SIRET, NAF, site, adresse) reste
+  affichée sous le champ.
+- Le nom readonly est mis à jour après sélection ; le formulaire reste bloqué tant qu'aucune
+  société n'est sélectionnée.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **610 tests OK** (readonly + Edit décoché par défaut,
+  affichage/masquage recherche+liste, sélection et card société, client et fournisseur) ;
+  `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 854 tests, 0 échec).
+
+**Ajustement (2026-12-01 14:46:05)**
+- À la **création** d'un client/fournisseur, la case **Edit est cochée par défaut** (la
+  recherche et la liste sont visibles pour choisir la société). En **édition**, elle reste
+  décochée par défaut. Tests frontend : **610 tests OK**, `lint`/`build` OK.
+
+### 2026-12-01 15:03:19 — Prospect : contact retiré, notes, type Personne par défaut, société via inscription
+
+**Tâche**
+```
+form new prospect :
+
+enlever le champ Contact . car Nom suffit.
+
+ajouter un champ Notes (textArea) en bas.
+
+-----
+
+Type : valeur par defaut : Personne
+
+si on selectionne Type = Societe, afficher en dessous un btn "Rechercher la societe". Click sur ce btn : ouvrir la popup de "Inscrire une nouvelle société" 
+une fois la société ajoutée, on l'affiche comme pour le client et fournisseur.
+
+on n'aura donc plus besoin du bloc adresse, car il est deja dans societe ajoutee.
+```
+
+**Implémentation**
+- Champ « Contact » retiré du formulaire prospect (le nom suffit) ; la valeur existante
+  reste conservée en édition.
+- Champ **Notes** (textarea) ajouté en bas du formulaire ; stocké dans `prospect.notes`
+  (migration `V243__prospect_notes.sql`, DTO/request `notesText`).
+- Type par défaut **Personne** (frontend `emptyForm`, entité et service backend) ; option
+  Personne en premier dans la liste.
+- Type **Société** :
+  - bouton « Rechercher la société » ; il ouvre la popup `AddSocModal`
+    (« Inscrire une nouvelle société ») ;
+  - après création, récupération de la société complète et affichage d'une **card en lecture
+    seule** (nom, gérant, SIRET, NAF, site, adresse), comme pour client/fournisseur ;
+  - le bloc adresse (pays/CP/ville/rue) est **masqué** pour une société (adresse reprise de
+    la société créée) ; il reste affiché pour une personne.
+
+**Tests exécutés**
+- Backend `mvn test` : **854 tests, 0 échec** (création prospect : type Personne par défaut,
+  notes enregistrées).
+- Frontend `npm.cmd test` : 69 fichiers / **611 tests OK** (contact absent, notes présentes,
+  Personne par défaut, Société → adresse masquée + bouton + popup d'inscription) ; `lint` OK ;
+  `build` OK.
+
+### 2026-12-01 15:50:13 — Prospect : ouverture automatique de l'inscription société
+
+**Tâche**
+```
+prospect :
+
+new prospect : 
+
+quand je selectionne Type = Société, la popup "Inscrire une nouvelle société" s'ouvre 
+une fois la société ajoutée, toutes infos de cette société seront ajoutées à la form (comme pour client) 
+
+on n'a plus besoin du btn "Rechercher la société".
+```
+
+**Implémentation**
+- Le bouton « Rechercher la société » est supprimé.
+- La sélection de **Type = Société** ouvre **automatiquement** la popup
+  « Inscrire une nouvelle société » (`AddSocModal`).
+- À la création de la société, ses informations sont reprises dans le formulaire prospect :
+  nom, adresse (rue/CP/ville/pays), et card en lecture seule (gérant, SIRET, NAF, site,
+  adresse), comme pour client/fournisseur.
+- Le bloc adresse reste masqué pour un prospect de type société.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **611 tests OK** (sélection Société → popup
+  automatique, plus de bouton, adresse masquée) ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 854 tests, 0 échec).
+
+### 2026-12-01 15:59:28 — Prospect société : infos société en lecture seule à l'édition
+
+**Tâche**
+```
+prospect :
+
+edit  prospect de type société :
+
+je dois voir toutes infos de cette société en readonly dans la form (comme pour client)
+
+on n'a plus besoin du btn "Rechercher la société".
+```
+
+**Implémentation**
+- Persistance de la société associée au prospect : migration
+  `V244__prospect_company.sql` (`prospect_company_id`), relation `company` sur `Prospect`,
+  `companyId` dans les DTO/requêtes ; contrôle d'accès société (`requireSocAccess`).
+- Le `companyId` est enregistré lors de la création via « Inscrire une nouvelle société ».
+- À l'édition d'un prospect de type Société, la société associée est rechargée
+  (`GET /socs/{id}`) et affichée en **lecture seule** dans la form (nom, gérant, SIRET, NAF,
+  site, adresse), comme pour client/fournisseur ; le bloc adresse reste masqué.
+- Aucun bouton « Rechercher la société » dans la form.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (création avec société associée).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** (édition d'un prospect société →
+  card société en lecture seule, adresse masquée) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 16:09:00 — Prospect : popup société en mode « Rechercher / Sélectionner »
+
+**Tâche**
+```
+la popup "Inscrire une nouvelle société"
+
+si je suis sur le menu "Mes société" ou "Toutes les sociétés" , le comportement reste le meme.
+
+mais si je suis sur prospect, le comportement change :
+- le titre sera : "Rechercher une société"
+- le btn "Inscrire la société" sera nommé : "Séléctionner la société"
+- si la société recherchée existe deja dans la liste de "Toutes les sociétés", alors on prendra celle existe dans la liste.
+- si on click sur le btn "Séléctionner la société", la société sera associé au prospect et on ne va pas changer la société courante (selectedSoc).
+```
+
+**Implémentation**
+- `AddSocModal` : nouveau mode `select` (utilisé depuis le prospect) ; le mode `create`
+  reste inchangé pour « Mes sociétés » / « Toutes les sociétés ».
+- En mode `select` :
+  - titre « Rechercher une société » ;
+  - bouton « Sélectionner la société » ;
+  - si une société du même nom existe dans « Toutes les sociétés » (`socsApi.findAll`), elle
+    est réutilisée telle quelle (pas de doublon) ;
+  - sinon la société est créée via `authApi.addSoc` **sans changer la société courante**
+    (`applySelection` n'est pas appelé) ;
+  - la société sélectionnée/créée est associée au prospect (champ `companyId`) et affichée en
+    lecture seule.
+- Traductions fr/en/ar via `V245__i18n_add_soc_select_mode.sql`.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **613 tests OK** (titre/bouton du mode sélection,
+  réutilisation d'une société existante, association au prospect) ; `lint` OK ; `build` OK.
+- Backend `mvn test` : **855 tests, 0 échec** (migration Flyway valide).
+
+### 2026-12-01 16:16:54 — Prospects : tri par date d'ajout/modification décroissante
+
+**Tâche**
+```
+ordonner liste prospect par date d'ajout ou modif desc
+```
+
+**Implémentation**
+- `ProspectService.findAll` trie désormais les prospects par **date de mise à jour
+  décroissante** (`updatedAt`), puis `createdAt`, puis `id` (les plus récemment ajoutés ou
+  modifiés en premier).
+- L'ancien tri (actifs d'abord, dernière note, nom) est remplacé ; l'ordre renvoyé par l'API
+  est directement utilisé par la liste frontend.
+- Fonctionne pour la liste d'une société et la vue admin toutes sociétés.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (tri par mise à jour la plus récente, y compris
+  en vue admin).
+- Frontend `npm.cmd test` : 69 fichiers / **613 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-01 16:49:34 — Devis/factures : lien public sécurisé (jeton 256 bits expirant, sans code statique)
+
+**Tâche**
+```
+devis facture
+
+actuellement, on valide / refuse via un code securité et un lien
+
+proposer d'autres methodes bcp plus secure
+```
+
+**Méthode retenue**
+- Remplacement du **code statique** (envoyé dans le même email que le lien, donc sans second
+  facteur réel et brute-forçable) par un **jeton secret de 256 bits** intégré au lien :
+  - généré avec `SecureRandom` (32 octets, Base64 URL, ~43 caractères) ;
+  - **durée de vie limitée** : `public_token_expires_at` (30 jours), migration
+    `V246__billing_public_token_expiry.sql` ;
+  - renouvelé/expiré automatiquement lors de l'envoi (`ensurePublicToken`) ;
+  - un lien expiré est refusé (401 « Lien expiré »).
+- L'email ne contient plus de code : uniquement le **lien sécurisé** (devis/facture + PDF).
+- La page publique charge directement le document via le jeton (plus de saisie de code) ;
+  validation / rejet / paiement / PDF utilisent ce lien.
+- Colonne `public_access_code` conservée pour compatibilité mais **plus utilisée**.
+
+**Autres pistes (documentées pour la suite)**
+- OTP dynamique envoyé à la demande sur l'email du client (double facteur) ;
+- portail client authentifié (compte + OTP) ;
+- signature HMAC/JWT des liens avec nonce à usage unique et révocation.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (lien expiré refusé, jeton long généré à
+  l'envoi, emails sans code statique, PDF lié au jeton).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** (page publique chargée par le lien,
+  expiré → erreur, validation/rejet/paiement/PDF avec jeton) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 17:53:48 — Lien de validation : option A (7 jours, usage unique) + documentation
+
+**Tâche**
+```
+devis facture
+
+actuellement, on valide / refuse via un lien avec jeton secret de 256 bits qui expire dans 30 jours.
+
+on va modifier ca : 
+
+on envoie un lien jeton secret de 256 bits (utilisable 1 seule fois) au mail du client en disant : valider votre mail
+lorsque le client click dessus, on sait que ca vient du mail du client 
+on lui envoie un 2eme lien (qui expire dans 30 jours) qui permet de valider / refuser le devis / facture.
+
+qu'en pensez vous ?
+```
+Décision retenue : **option A** — un seul lien, courte durée, usage unique pour la décision,
+sans second lien longue durée.
+
+**Implémentation**
+- Lien public : jeton 256 bits, **expiration 7 jours** (au lieu de 30).
+- **Décision à usage unique** : `public_token_used_at` (migration
+  `V247__billing_public_token_used.sql`) ; une 2e validation/rejet avec le même lien est refusée.
+- Consultation et **PDF** restent accessibles jusqu'à expiration, même après décision
+  (PDF « séparé » de la décision).
+- Facture : validation consomme la décision, puis le **paiement** de la facture validée reste
+  possible via le même lien (étape finale) ; rejet = terminal.
+- Frontend : bouton **Valider** également masqué après un rejet (lien consommé).
+- Documentation ajoutée : `soc360-doc/DOC_VALIDATION_DEVIS_FACTURE.md` (principe, cycle de vie,
+  statuts, API, données, sécurité, limites, tests, alternatives OTP/portail).
+
+**Conséquence assumée**
+- Le parcours antérieur « rejeté puis validé » n'est plus possible avec le **même lien** :
+  la décision est unique. Un changement nécessiterait un nouvel envoi/lien.
+
+**Tests exécutés**
+- Backend `mvn test` : **856 tests, 0 échec** (validation unique, rejet unique, consultation/PDF
+  après décision, validation puis paiement, lien expiré).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-02 15:42:03 — Adresse optionnelle : warning jaune + confirmation à la sauvegarde
+
+**Tâche**
+```
+form prospect
+
+lors du remplissage du bloc Adresse, on n'affiche pas le X rouge (si invalide)
+on affiche juste une icone "Warning" en Jaune à la place de X à coté du label Adresse.
+
+mais si on click sur Save, on demande confirmation : l'adresse n'est pas valide. Voulez vous
+confirmer la saubegarde ?
+
+-----------
+
+on fera de meme dans les form où l'adresse n'est pas obligatoire dans les autres form
+eventuellement : societe, client, fournisseur
+```
+
+**Implémentation**
+- `ValidationFlag`/`FlagField` : nouveau mode `kind="warning"` → icône **⚠ jaune**
+  (`text-amber-500`) au lieu du X rouge ; le ✓ vert reste pour une adresse valide.
+- Prospect : bloc Adresse avec ⚠ à côté du label (plus de X rouge), flags pays/CP/ville/rue
+  en mode warning ; à la sauvegarde, si une valeur d'adresse est invalide, confirmation
+  « L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ? » (annulation = pas
+  d'enregistrement). Le bloc adresse n'est affiché que pour une personne.
+- Société (`SocAdmin`) : mêmes warnings jaunes sur pays/CP/ville/rue, champs vides sans
+  icône, et confirmation à l'enregistrement si l'adresse est invalide (l'ancien blocage du
+  code postal est remplacé par cette confirmation).
+- Clients / fournisseurs : plus de champ adresse dans leurs formulaires (adresse portée par
+  la société associée), donc rien à adapter côté adresse.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **614 tests OK** (prospect : warning au lieu de X,
+  confirmation de sauvegarde adresse invalide, code postal invalide confirmé ; société :
+  warning + confirmation sans appel `update` si annulé) ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 856 tests, 0 échec).
+
+### 2026-12-02 16:22:14 — soc-109 : devise paramétrable pour la société
+
+**Tâche**
+```
+soc-109 Rajouter un paramétrage de devise pour la société
+
+En tant que responsale de société , je dois pouvoir choisir une devise qui sera appliqué dans tout mon application ( devis, facture, chiffre d’affaire, tjm, ……)
+La devise par défaut c’est l'euro
+```
+
+**Backend**
+- Migration `V248__soc_currency.sql` : `company.currency VARCHAR(3) NOT NULL DEFAULT 'EUR'`.
+- `Soc.currency` (EUR par défaut), exposée dans `SocDto` et `SocLiteDto` (login / mes
+  sociétés / addSoc) pour que le frontend connaisse la devise de la société sélectionnée.
+- Endpoint `PUT /api/socs/{id}/currency` (`CurrencyRequest`, contrôle `RESPONSIBLE_SOC`/admin,
+  code ISO 3 lettres, normalisé en majuscules).
+- Devis/factures : la devise de la société est utilisée dans les totaux PDF, l'email d'envoi
+  et la vue publique (`PublicBillingDto.currency`).
+- Traduction `settings.billing.currency` (fr/en/ar) via `V249__i18n_soc_currency.sql`.
+
+**Frontend**
+- Paramètres société (onglet Facturation) : sélecteur **Devise** (EUR/USD/CHF/GBP, code
+  personnalisé conservé), enregistré avec le bouton Enregistrer.
+- Devise globale de formatage : `setFormatCurrency` alimenté par la société sélectionnée
+  (`SocContext`), donc chiffre d'affaires, notes de frais, fiches de paie, devis/factures,
+  etc. utilisent la devise société par défaut.
+- Pages publiques : montants formatés avec la devise du document.
+- Activité, projet et collaborateur : la devise des nouveaux enregistrements est initialisée
+  avec la devise de la société (les enregistrements existants conservent leur devise).
+
+**Tests exécutés**
+- Backend `mvn test` : **858 tests, 0 échec** (mise à jour devise normalisée + refus d'un code
+  invalide, migration Flyway valide).
+- Frontend `npm.cmd test` : 69 fichiers / **615 tests OK** (enregistrement de la devise depuis
+  les paramètres société ; pages publiques avec devise) ; `lint` OK ; `build` OK.
+
+**Ajustement (2026-12-02 16:29:37) — ajout libre d'autres devises**
+- Le sélecteur de devise devient un **champ libre** (3 lettres, majuscules) avec une liste de
+  suggestions (`datalist` : EUR, USD, GBP, CHF, CAD, MAD, TND, DZD, AED, SAR, …).
+- Backend : validation ISO 4217 via `java.util.Currency` → toute devise ISO valide est
+  acceptée (ex. **MAD**), les codes invalides sont refusés.
+- Messages d'aide/erreur traduits (`V250__i18n_soc_currency_add.sql`).
+- Tests : devise personnalisée `MAD` enregistrée (backend + Settings). Backend **858 tests**,
+  frontend **615 tests**, `lint`/`build` OK.
+
+### 2026-12-02 16:43:54 — Devise société : autocomplétion, flag valide/invalide, Save bloqué
+
+**Tâche**
+```
+soc-109 Rajouter un paramétrage de devise pour la société
+
+autocompletion à la saisie 
+
+indicateur X rouge si invalide , _/ vert si valide 
+
+desactiver btn save si invalide 
+```
+
+**Implémentation**
+- Champ devise des paramètres société : **autocomplétion** sous le champ (liste filtrée
+  pendant la saisie : EUR, USD, GBP, CHF, CAD, MAD, TND, DZD, AED, SAR, …) ; clic sur une
+  suggestion pour la choisir.
+- Validation ISO 4217 côté frontend (`Intl.supportedValuesOf('currency')`), avec repli sur la
+  liste commune :
+  - **X rouge** si la devise est vide/invalide ;
+  - **✓ vert** si valide.
+- Bouton **Enregistrer** désactivé tant que la devise est invalide (en plus de `saving`/`dirty`).
+- Backend : validation `java.util.Currency` (ISO 4217), toute devise valide acceptée (ex.
+  MAD) ; codes invalides refusés avec message traduit (`V250`).
+
+**Tests exécutés**
+- Backend `mvn test` : **858 tests, 0 échec**.
+- Frontend `npm.cmd test` : 69 fichiers / **616 tests OK** (autocomplétion MAD, X rouge sur
+  code invalide, Save désactivé puis réactivé ; devise MAD enregistrée) ; `lint` OK ;
+  `build` OK.
+
+### 2026-12-02 16:45:55 — Paramètres société : alignement devise/TVA et explication TVA sous l'input
+
+**Tâche**
+```
+parametres societe : 
+
+aligner les labaels, input, explication : 
+
+mettre "Taux appliqué par défaut aux nouveaux devis et factures (0 à 100)." en dessous l'input tva 
+```
+
+**Implémentation**
+- Section Facturation : conteneur aligné en haut (`items-start`) pour que les libellés,
+  inputs et explications des champs **Devise** et **TVA** soient alignés.
+- L'explication « Taux appliqué par défaut aux nouveaux devis et factures (0 à 100). » est
+  déplacée **sous l'input TVA** (dans le même bloc que le champ), au lieu d'être à côté.
+- L'explication de la devise reste sous son input ; les deux blocs ont la même structure
+  (libellé, champ + flag, texte d'aide).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **616 tests OK** ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 858 tests, 0 échec).
+
+### 2026-12-03 15:55:46 — Devis/factures : paiement masqué, durées paramétrables, code de vérification
+
+**Tâche**
+```
+Devis Facture : 
+
+rendre invisible le btn "Payer la facture". Car on n'a pas encore mis en place un vrai systeme de paiement.
+-------------
+
+la date disponibilité de la facture : 
+Actuellement : 7 jours.
+A faire : ajouter un paramettre de societe.
+
+La date limite d’accessibilité et de disponibilité de la facture devra être indiqué au client
+-----------
+
+La durée de disponibilité d’un devis devra être paramétrable par le responsable de la société. donc un autre param de societe.
+
+Une mention dans le devis exemple « Devis valable 30 jours à compter de sa date d'émission. » est indispensable , le nombre de jours ou de mois est paramétrable par le responsable de la société
+
+----------
+
+Sécurisation de la validation ou du rejet d’un devis
+
+Afin de renforcer la sécurité lors de la validation ou du rejet d’un devis, une fenêtre pop-up s’affiche pour informer le destinataire qu’un code de vérification lui sera envoyé par e-mail.
+[Envoyer / Annuler, champ code actif après envoi, bouton Soumettre, compte à rebours 1 min, renvoi désactivé]
+La validation ou le rejet ne pourra être finalisé qu'après la saisie et la vérification réussie du code.
+```
+
+**Paiement masqué**
+- Bouton **Payer la facture** retiré de la page publique (pas de système de paiement réel).
+  L'endpoint backend de paiement est conservé pour une intégration future.
+
+**Durées paramétrables (société)**
+- Migration `V251` : `company.invoice_access_days` (défaut 7) et `company.quote_validity_days`
+  (défaut 30).
+- Paramètres société → Facturation : champs « Accès client facture (jours) » et « Validité des
+  devis (jours) » (1..365) ; endpoint `PUT /api/socs/{id}/billing-durations` ; traductions
+  `V252`.
+- À l'envoi :
+  - facture : expiration du lien = maintenant + durée d'accès facture ;
+  - devis : expiration = date d'émission + validité (fin de journée).
+- Page publique : affiche « Facture accessible jusqu'au … » (facture) et « Devis valable
+  X jours à compter de sa date d'émission. » (devis) ; DTO public enrichi
+  (`publicTokenExpiresAt`, `validityDays`).
+- La mention de validité est aussi ajoutée au **PDF** du devis et à l'**email** d'envoi.
+
+**Code de vérification par e-mail (validation/rejet)**
+- Migration `V253` : hash du code, expiration, date d'envoi, tentatives sur `billing_document`.
+- `POST /api/public/billing/{token}/request-code` : génère un code à 6 chiffres, l'envoie par
+  e-mail au client, stocke uniquement son **hash SHA-256** (validité 10 min, 1 demande/minute,
+  5 tentatives max).
+- `validate` / `reject` exigent désormais le code (`{ code }` / `{ comment, code }`) ; code
+  absent/expiré/invalide refusé, tentatives limitées.
+- Frontend : clic sur **Valider**/**Rejeter** ouvre une popup « Un code de vérification vous
+  sera envoyé par e-mail » avec **Envoyer** / **Annuler** ; après envoi, champ code actif,
+  **Soumettre le code**, compte à rebours 60 s (bouton de renvoi désactivé), commentaire
+  obligatoire pour un rejet.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (durées société, code envoyé par email + limitation
+  de renvoi, validation/rejet avec code, lien/PDF).
+- Frontend `npm.cmd test` : 69 fichiers / **617 tests OK** (popup code, envoi, code, validation/
+  rejet, pas de bouton Payer, dates d'accessibilité/validité) ; `lint` OK ; `build` OK.
+
+### 2026-12-03 16:28:39 — Dates devis/facture au format localisé
+
+**Demande**
+```
+changer la date de devis / facture :  DD/MM/YYYY  (fr) et autres formats selon la langue / pays
+```
+
+**Implémentation**
+- Liste des devis/factures : la colonne **Date** utilise `formatDate` (locale active) au lieu de
+  la date ISO (`yyyy-mm-dd`) → `01/02/2026` en français, format US/arabe selon la langue.
+- Page publique devis/facture : affichage de la date d'émission à côté du numéro, localisée.
+- PDF : date d'émission au format `DD/MM/YYYY`.
+- Les filtres/recherches internes continuent d'utiliser la date ISO (logique inchangée).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **618 tests OK** (date localisée dans la liste) ;
+  `lint` OK ; `build` OK.
+- Backend `mvn test` : **861 tests, 0 échec**.
+
+### 2026-12-03 16:44:56 — Tableau de bord : ratio collaborateurs manager / total société
+
+**Demande**
+```
+affichage du nombre des collaborateurs dans TB : on doit afficher <nb_collabos_dont_je_suis_manager> / <nb_total>
+nb_total = nb de tous les collabos de la societe
+```
+
+**Implémentation**
+- Backend `DashboardService` :
+  - `MANAGER` : `consultants` = nombre de collaborateurs dont il est manager
+    (`countByManagerIdAndRole`), `totalConsultants` = **tous les collaborateurs de la
+    société** hors ADMIN (`countBySocIdAndRoleNot(socId, ADMIN)`).
+  - `RESPONSIBLE_SOC` : `consultants` et `totalConsultants` = tous les collaborateurs de la
+    société hors ADMIN.
+  - Repository : `countBySocIdAndRoleNot(socId, role)`.
+- Frontend tableau de bord (manager/responsable) : la carte « Collaborateurs » affiche
+  `X / Y` et un **title au survol** explicatif
+  (« Collaborateurs dont vous êtes manager / total des collaborateurs de la société »).
+  Traduction ajoutée via `V254`.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (manager 2/5, responsable total société).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** (ratio `2 / 5` + title de la carte) ;
+  `lint` OK ; `build` OK.
+
+**Ajustement (2026-12-03 16:51:23) — règle du ratio collaborateurs**
+- Pour **MANAGER et RESPONSIBLE_SOC** :
+  - numérateur = **collaborateurs dont il est manager** (subordonnés directs, hors ADMIN) via
+    `countByManagerIdAndRoleNot(userId, ADMIN)` ;
+  - dénominateur = **tous les collaborateurs de la société** hors ADMIN
+    (`countBySocIdAndRoleNot(socId, ADMIN)`).
+- Repository : ajout de `countByManagerIdAndRoleNot`.
+- Tests backend mis à jour (responsable 4/6, manager 2/5). Backend **861 tests**, frontend
+  **619 tests**, `lint`/`build` OK.
+
+### 2026-12-03 17:01:23 — Emails internes de décision : client + mission
+
+**Tâche**
+```
+changer templates des mails :
+
+1) Le client a validé le facture ...
+Le client <nom> de la mission <nom mission> a validé ls facture ...
+
+2) de meme pour : Le client a validé le devis ....
+```
+
+**Implémentation**
+- Email envoyé aux responsables après validation/rejet : l'objet et le corps utilisent désormais
+  la phrase :
+  - « Le client <nom> de la mission <nom mission> a validé/rejeté la facture <numéro>. »
+  - « Le client <nom> de la mission <nom mission> a validé/rejeté le devis <numéro>. »
+- `<nom>` = nom du client (client du document ou du projet) ; `<nom mission>` = nom du projet,
+  sinon mission libre, sinon activité, sinon « — ».
+- Le motif de rejet reste ajouté au corps ; l'email de confirmation au client est inchangé.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (email responsable contient le nom du client et de
+  la mission).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK.
+
+### 2026-12-03 17:39:28 — soc-99 : prospect avec adresse erronée optionnelle enregistrable
+
+**Tâche**
+```
+soc-99 gestion des prospects 
+
+En tant que responsable société, je renseigne une adresse erronée (code postale, ville , rue)
+Je clique sur “Enregistrer” et puis je clique et puis dans la pop up de confirmation “L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ?” je clique aussi sur enregistrer
+Le prospect n’est pas enregistré et  le message d'erreur “Code postal invalide (5 chiffres pour la France)” est affiché
+
+en gros, je ne peux pas enregistrer alors que l'adresse n'est pas obligatoire, meme si elle est erronée
+```
+
+**Implémentation**
+- Backend `ProspectService` : suppression du blocage sur le code postal (France/international) lors de
+  l'enregistrement d'un prospect. L'adresse reste **optionnelle** ; la confirmation affichée par
+  l'IHM (« L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ? ») suffit.
+- Les contrôles stricts restent sur l'email et le téléphone (facultatifs mais valides s'ils sont
+  renseignés).
+- Le prospect est désormais enregistré même avec un code postal/ville/rue erronés après
+  confirmation ; l'adresse structurée est conservée telle que saisie.
+
+**Tests exécutés**
+- Backend `mvn test` : **862 tests, 0 échec** (création d'un prospect avec code postal invalide
+  acceptée, adresse conservée).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-04 11:56:35 — soc-89 : statuts facture, paiements, annulation et avoir
+
+**Tâche**
+```
+soc-89 devis factures 
+
+Statuts de la facture : Brouillon, Envoyée, Payée partiel, Payée total, Retard, Annulée, Avoir.
+1) une facture émise ne doit pas être supprimée ou modifiée librement. En cas d'erreur, émettre un avoir.
+2) Payée partiel si paiement partiel reçu.
+3) Payée total si total des paiements >= prix total.
+4) Retard si prix total non atteint avant la date max de paiement.
+5) Annulée si le client refuse/annule ou si la société annule.
+6) remplacer "Dupliquer" par "Avoir" pour une facture : nouveau numéro, référence à la facture annulée.
+```
+
+**Statuts**
+- Enum `BillingDocumentStatus` enrichi : `PARTIALLY_PAID`, `OVERDUE`, `CREDIT_NOTE` (en plus de
+  DRAFT, SENT, VALIDATED, REJECTED, PAID, CANCELLED).
+- Libellés/couleurs frontend : Payée partiel (ambre), Payée total (vert foncé), Retard (rouge),
+  Avoir (neutre), Annulée.
+- Statut de facture calculé à la lecture (`effectiveStatus`) : payée total si
+  `paidAmount >= totalTtc`, payée partiel si `0 < paidAmount < total`, retard si la facture a
+  été envoyée (`sentToClientAt`) et que `dueDate` est dépassée.
+
+**Paiements**
+- Migration `V255` : `paid_amount` (défaut 0) et `due_date` sur `billing_document` ; `due_date`
+  initialisée à `issueDate + 30 jours` pour une facture.
+- Endpoint `POST /api/billing/{id}/payments` (`amount`) : cumule les encaissements, passe en
+  payée partiel / payée total, historise `PAYMENT`.
+- Vue facture : bouton **Encaisser** (saisie du montant) ; le paiement public met
+  `paidAmount = totalTtc`.
+
+**Annulation**
+- Rejet client d'une **facture** → statut **Annulée** (devis → Rejeté) ; email interne
+  « a annulé la facture ».
+- Endpoint `POST /api/billing/{id}/cancel` + bouton **Annuler la facture** (société).
+- Suppression d'une facture émise bloquée (backend + bouton masqué) : il faut passer par un avoir.
+
+**Avoir**
+- Duplication d'une facture → **Avoir** (`CREDIT_NOTE`) avec nouveau numéro, montants négatifs,
+  référence à la facture d'origine (`duplicatedFrom`), et la facture d'origine passe en
+  **Annulée**. Bouton de duplication libellé **Avoir** pour une facture.
+- Affichage public : titre **Avoir**, aucune action possible ; statut/notice « Annulée » pour une
+  facture annulée.
+
+**Tests exécutés**
+- Backend `mvn test` : **866 tests, 0 échec** (avoir + annulation source, annulation facture,
+  statuts partiel/retard, encaissements partiel/total, rejet facture → annulée).
+- Frontend `npm.cmd test` : 69 fichiers / **620 tests OK** (libellés/couleurs des nouveaux
+  statuts, facture annulée) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:03:05 — Annulation de facture par le prestataire
+
+**Tâche**
+```
+si le prestataire annule la facture, 
+1) il doit rediger une raison via une popup avec un textArea comme dab.
+2) on doit envoier par mail automatiquement (au presta et au client) que  la facture N° <numFact> de la mission <...> du projet <...> a été annulée par la société prestataire.
+donc on a rien à valider ou refuser.
+3) la facture devient readonly 
+4) pas de btn "Envoyer par mail"
+5) pas de btn "Supprimer la ligne"
+6) pas de btn "Ajouter une ligne"
+```
+
+**Implémentation**
+- Popup d'annulation avec **textarea multiligne** ; motif obligatoire (rejeté côté frontend et backend si vide), limité à 2000 caractères.
+- Le motif est enregistré dans la facture et dans l'historique (`CANCELLED`), donc visible en consultation et sur la page publique.
+- Emails automatiques au **client** et à la **société prestataire** (responsables SOC + auteur de l'action, sans doublon) avec le numéro, la mission, le projet, le nom de la société et le motif :
+  « La facture N° … de la mission … du projet … a été annulée par la société prestataire … ».
+- Facture annulée **readonly** : `frozen=true` pour les statuts CANCELLED / CREDIT_NOTE / PARTIALLY_PAID / OVERDUE ; blocage des modifications et de l'envoi email côté backend.
+- IHM : après annulation, disparition des boutons **Envoyer par email**, **Ajouter une ligne**, **Supprimer la ligne**, **Encaisser**, **Annuler la facture** et **Enregistrer** ; champs désactivés.
+- Aucune validation/rejet supplémentaire : le statut `CANCELLED` ferme les actions publiques client. Aucun changement de schéma (réutilisation de `rejection_comment`).
+
+**Tests exécutés**
+- Backend `mvn test` : **868 tests, 0 échec** (motif obligatoire, annulation + historique, frozen, emails client/prestataire/auteur avec mission/projet/motif, envoi interdit après annulation).
+- Frontend `npm.cmd test` : 69 fichiers / **622 tests OK** (popup motif, appel API avec motif, affichage readonly, absence des boutons interdits) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:34:04 — Liens facture → devis et facture annulée → avoir
+
+**Tâche**
+```
+une facture peut etre liée à un devis dont elle a été crée.
+une facture peut etre liée à une autre facture qui a été annulée. la facture liée devient un Avoir.
+```
+
+**Implémentation**
+- **Facture issue d'un devis** : le lien `parentQuoteId` / `parentQuoteNumber` est conservé et exposé ; la vue facture affiche **Voir le devis**.
+- **Avoir lié à une facture annulée** : l'action **Avoir** n'est proposée que sur une facture au statut `CANCELLED`. La nouvelle facture est créée en `CREDIT_NOTE`, avec montants négatifs et `duplicatedFromId` vers la facture annulée.
+- Backend : refus de créer un avoir si la facture n'est pas annulée, ou si un avoir existe déjà pour cette facture ; le statut de la facture source reste `CANCELLED`.
+- Vue : l'avoir affiche **Voir la facture annulée** ; la facture source affiche **Voir l'avoir**. Un devis affiche **Voir le devis d'origine** / **Voir la copie**.
+- Les boutons **Avoir** sont masqués sur les factures non annulées et lorsqu'un avoir existe déjà, afin de ne pas contourner le flux d'annulation (motif + emails).
+
+**Tests exécutés**
+- Backend `mvn test` : **872 tests, 0 échec** (facture liée au devis, avoir uniquement depuis une facture annulée, refus de double avoir, liens DTO).
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (absence d'Avoir sur facture non annulée, création d'un avoir lié, libellé du lien) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:46:41 — Régression devis validé → création de facture
+
+**Tâche**
+```
+lorsque je fais un nouveau devis; ce devis n'est pour le moement lié à aucune facture.
+je l'envoie au client
+le client valide ce devis
+dans ce cas, lorsque j'ouvre le devis, je peux voir un btn "Créer une facture" comme avant.
+lorsque click sur créer une facture, ca crée une new facture ; et on aura une popup de confirmation pour basculer vers la nouvelle facture.
+une fois basculée, cette facture a les meme elements que ce devis et un btn en bas pour basculer vers le devis parent.
+je vous rappelle que cette fonctionalité existait avant !
+ya eu une regression.
+```
+
+**Implémentation**
+- Bouton du devis validé renommé **« Créer une facture »**.
+- La conversion transmet désormais aussi **`activityId`** (mission), en plus du projet, client, consultant, libellé de mission, TVA, remise, notes et lignes : la facture reprend tous les éléments du devis.
+- Popup de confirmation **« Facture créée »** avec case **Basculer vers la nouvelle facture** ; après confirmation, fermeture du devis et ouverture de la facture.
+- Sur la facture, le lien bas de page devient **« Voir le devis parent »** et pointe vers le devis d'origine.
+- Le devis repasse ensuite en lecture seule et affiche **« Voir la facture »**.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **872 tests, 0 échec**.
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (bouton « Créer une facture », payload avec `parentQuoteId` + `activityId`, popup, ouverture de la facture, lien « Voir le devis parent ») ; `lint` OK ; `build` OK.
+- **Complément** : une facture créée directement (hors conversion d'un devis) n'est plus rattachée
+  automatiquement à un ancien devis, même pour une mission au forfait. Le bouton
+  **Voir le devis parent** reste donc absent si `parentQuoteId` est nul.
+  Tests complément : backend **873 OK**, frontend **624 OK**, `lint`/`build` OK.
+
+### 2026-12-04 17:52:53 — Avoir modifiable après duplication d'une facture annulée
+
+**Tâche**
+```
+lorsque je suis sur facture annulée
+quand je click Avoir : 
+je duplique la facture actuelle vers une nouvelle facture avec statut Avoir.
+je bascule vers cette nouvelle facture (Avoir) : elle doit etre en mode "write" : donc je peux la modifier et la renvoyer au client par mail.
+elle a un btn en bas : voir facture annulée parente.
+```
+
+**Implémentation**
+- L'action **Avoir** sur une facture annulée crée un `CREDIT_NOTE` lié (`duplicatedFromId`) puis bascule dessus.
+- Un avoir non envoyé n'est plus figé : champs, lignes, ajout/suppression de ligne, **Enregistrer** et **Envoyer par email** sont actifs.
+- Les lignes modifiées d'un avoir sont automatiquement négatives (le prix unitaire saisi reste positif) ; les totaux HT/TTC restent négatifs.
+- Après envoi, l'avoir passe en lecture seule (`sentToClientAt` → `frozen`).
+- Le bouton bas de page est **Voir la facture annulée parente** et pointe vers la facture source.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **875 tests, 0 échec** (avoir éditable, recalcul négatif, envoi email + frozen).
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (avoir éditable, boutons write, lien vers la facture annulée parente) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 17:56:53 — Devis/facture validés non modifiables ni supprimables
+
+**Tâche**
+```
+lorsqu'un devis est validé, on ne peut plus le modifier ni le supprimer 
+de meme pour la facture
+```
+
+**Implémentation**
+- `delete` s'appuie désormais sur `isFrozen` : un devis validé (ou déjà facturé) et une facture validée (ou annulée/payée/partiellement payée/en retard) ne peuvent plus être supprimés, côté backend comme dans l'IHM.
+- Un devis validé reste figé (champs désactivés, pas de bouton Enregistrer) et un devis non figé peut toujours être supprimé.
+- Les factures validées suivent les mêmes règles ; les brouillons restent supprimables.
+- L'IHM masque le bouton **Supprimer** des lignes de liste et de la vue pour tout document `frozen`.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **877 tests, 0 échec** (suppression refusée des devis/factures envoyés ou validés, suppression autorisée des brouillons et avoirs non envoyés).
+- Frontend `npm.cmd test` : 69 fichiers / **625 tests OK** (boutons Supprimer absents sur devis envoyé/validé) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 17:56:56 — Devis/facture envoyés non modifiables ni supprimables
+
+**Tâche**
+```
+un devis / facture envoyée ne peut plus etre modifiee ni supprimee
+```
+
+**Implémentation**
+- `isFrozen` couvre explicitement les devis au statut `SENT` / `VALIDATED` et tout document ayant `sentToClientAt`, en plus des devis validés et des factures émises.
+- `update` et `delete` refusent ces documents ; la suppression n'est plus autorisée pour un devis envoyé (même sans facture générée).
+- L'IHM masque **Supprimer** et **Enregistrer** dès que le document est figé ; la vue reste consultable.
+- Les avoirs non envoyés restent modifiables/supprimables comme prévu, puis deviennent figés après envoi.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **877 tests, 0 échec** (envoi/validation → update et delete refusés ; brouillons et avoirs non envoyés autorisés).
+- Frontend `npm.cmd test` : 69 fichiers / **625 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:27:19 — Titre, e-mail et PDF d'un avoir
+
+**Tâche**
+```
+Facture de statut Avoir :
+
+Son titre : Avoir - <num> - <client> - <mission> - <adresse> / Facture Annulée <num> 
+
+lors de l'envoi vers le client :
+Sujet = <Son titre>
+Message : Bonjour <NomClient>, ... l'<Son titre> d'un montant de <montantAvoir> EUR TTC ...
+Pour consulter l'Avoir, la valider ou la rejeter : Consulter la facture
+Avoir accessible jusqu'au <dateFin>. Cordialement
+Titre du pdf envoyé : <Son titre>
+```
+
+**Implémentation**
+- Nouveau helper backend `BillingDocumentTitle` : construit le titre complet
+  **Avoir - <num> - <client> - <mission> - <adresse> / Facture Annulée <num facture source>**.
+- Ce titre est exposé dans `BillingDocumentDto.title` et `PublicBillingDto.title` (null pour devis/factures classiques).
+- E-mail avoir : **sujet = titre complet**, corps avec « Bonjour <client> », montant TTC + devise,
+  lien **Consulter la facture**, mention **Avoir accessible jusqu'au <date>**, signature.
+- PDF avoir : le titre du document utilise le titre complet (au lieu de « FACTURE n° »).
+- IHM : titre complet dans la vue interne et la page publique ; mention « Avoir accessible jusqu'au ».
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (titre avec client/mission/adresse/facture annulée, sujet et corps e-mail avoir, envoi).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** (titre complet et accessibilité de l'avoir sur la page publique) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:35:27 — Montants positifs d'un avoir dans l'e-mail et le PDF
+
+**Tâche**
+```
+pourquoi le montant de l'avoir est négatif ?
+dans le message du mail et le pdf : ... montant de -2200.00 EUR TTC ...
+PDF : Total ligne -2000,00 / Total HT -2000,00 / Total TTC -2200,00
+```
+
+**Implémentation**
+- Les montants restent négatifs **en base** (écriture comptable de l'avoir), mais sont affichés en **valeur absolue** dans les documents destinés au client.
+- **E-mail avoir** : le montant TTC est désormais positif (ex. `2200.00 EUR TTC`) ; sujet, titre, lien et date inchangés.
+- **PDF avoir** : totaux de ligne, Total HT et Total TTC affichés en positif ; les prix unitaires et quantités restent saisis positifs.
+- **Page publique avoir** : lignes, remise et totaux affichés en positif, avec le titre complet et la date d'accessibilité.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (corps e-mail avec montant positif).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** (page publique avoir : ligne, HT et TTC positifs) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:55:42 — Nouvelle norme de numérotation des devis et factures
+
+**Tâche**
+```
+devis : <yyyy>-<mm>-<dd>-<HH>-<MM>
+facture liée à un devis : <yyyy>-<mm>-<dd>-<HH>-<MM>_<numDevis>
+facture toute seule : <yyyy>-<mm>-<dd>-<HH>-<MM>
+avoir lié à une facture annulée : <yyyy>-<mm>-<dd>-<HH>-<MM>_<NumFactureAnnulee>
+```
+
+**Implémentation**
+- `generateNumber` utilise désormais la date d'émission + l'heure de création à la minute
+  (`yyyy-MM-dd-HH-mm`), sans compteur journalier.
+- **Devis** : numéro horodaté simple.
+- **Facture issue d'un devis** : horodatage + `_<numéro du devis>`.
+- **Facture créée seule** : horodatage simple, sans underscore.
+- **Avoir** : horodatage + `_<numéro de la facture annulée source>`.
+- Un suffixe court (`-2`, `-3`…) n'est ajouté qu'en cas de collision dans la même minute,
+  pour garantir l'unicité.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (devis horodaté, facture seule sans underscore,
+  facture liée au devis, avoir suffixé par la facture annulée).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-07 11:24:57 — Encaissement et annulation uniquement après envoi de la facture
+
+**Tâche**
+```
+on ne peut pas encaisser ou annuler une facture avant qu'elle soit envoyée
+```
+
+**Implémentation**
+- Backend : `recordPayment` et `cancelInvoice` refusent une facture sans `sentToClientAt`.
+- IHM : les boutons **Encaisser** et **Annuler la facture** ne sont affichés que pour une facture envoyée.
+- Le flux reste inchangé après envoi (encaissement partiel/total, annulation avec motif et emails).
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **880 tests, 0 échec** (refus d'encaissement/annulation sur brouillon, autorisation après envoi).
+- Frontend `npm.cmd test` : 69 fichiers / **628 tests OK** (boutons absents avant envoi, présents après envoi).
+
+### 2026-12-07 11:25:00 — Bouton « Soumettre le code » désactivé si code vide
+
+**Tâche**
+```
+si champ code de verification est vide, alors btn "Soumettre le code" est desactivé
+```
+
+**Implémentation**
+- Le bouton **Soumettre le code** est `disabled` tant que le champ code est vide (ou ne contient que des espaces), en plus du verrouillage pendant l'envoi.
+- La touche **Entrée** reste active pour soumettre dès que le code est renseigné.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **628 tests OK** (bouton désactivé champ vide, actif après saisie, soumission par Entrée) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 11:39:09 — Motif de rejet obligatoire avant envoi du code
+
+**Tâche**
+```
+Rejeter le document (devis ou facture)
+Motif de rejet est obligatoire
+donc le btn envoyer est desactivé si motif vide ou plein d'espaces
+```
+
+**Implémentation**
+- Dans la popup de rejet, le bouton **Envoyer** (demande du code) est désactivé tant que le motif est vide ou composé uniquement d'espaces.
+- Le bouton **Soumettre le code** applique la même règle pour un rejet.
+- La touche Entrée reste liée à la validation du code.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (motif vide/espaces → Envoyer désactivé ; motif saisi → actif).
+
+### 2026-12-07 11:39:13 — Encaisser un avoir envoyé
+
+**Tâche**
+```
+afficher le btn "Encaisser" pour la facture de statut Avoir, envoyé
+```
+
+**Implémentation**
+- Le bouton **Encaisser** est affiché pour une facture de statut `CREDIT_NOTE` envoyée.
+- Backend : `recordPayment` accepte un avoir envoyé ; le statut reste `CREDIT_NOTE` et le montant encaissé est cumulé sur la valeur absolue du TTC de l'avoir.
+- Le bouton est désactivé une fois l'avoir totalement encaissé.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **882 tests, 0 échec** (paiement d'un avoir envoyé, statut conservé, rejet d'un paiement déjà total).
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (bouton Encaisser sur avoir envoyé, désactivation après paiement total).
+
+### 2026-12-07 11:39:17 — Désactiver Encaisser une fois la facture payée totalement
+
+**Tâche**
+```
+si une facture est payée totalement, desactiver le btn "Encaisser"
+```
+
+**Implémentation**
+- Le bouton **Encaisser** reste visible mais est désactivé lorsque le statut est `PAID` ou lorsque `paidAmount >= |totalTtc|`.
+- Backend : `recordPayment` refuse un encaissement supplémentaire sur une facture déjà payée totalement ou au statut `PAID`.
+- `paidAmount` est exposé dans `BillingDocumentDto` pour piloter l'état du bouton.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **882 tests, 0 échec** (rejet d'un paiement sur facture totalement payée).
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (bouton présent mais désactivé sur facture payée).
+
+### 2026-12-07 15:59:08 — Audit notifications de rappel CRA (RF12 à RF18)
+
+**Tâche**
+Vérification et complétion de l'implémentation des notifications de rappel CRA,
+principalement RF12 à RF18 (consultation, modification, désactivation, réactivation,
+suppression, actions administrateur et traçabilité).
+
+**Implémentation**
+- **RF12** : un Manager ne voit plus que ses propres configurations ; le Responsable Société
+  voit toutes celles de sa société. La liste affiche le propriétaire, le type (ponctuel/récurrent),
+  la périodicité, l'option email et la date de dernière modification.
+- **RF13** : une modification recalcule la prochaine occurrence strictement future ; une occurrence
+  passée ou déjà exécutée n'est pas rejouée.
+- **RF14/RF15** : désactivation effective ; réactivation sans envoi rétroactif, la prochaine
+  occurrence est recalculée à partir de maintenant (récurrent) ou ignorée si déjà exécutée (ponctuel).
+- **RF16/RF17** : confirmation spécifique dans l'IHM avant modification, changement de statut ou
+  suppression d'une configuration d'un manager par le Responsable Société. Le propriétaire reçoit
+  une notification in-app (action, nom de la configuration, auteur, date).
+- **RF18** : nouvelle table Flyway `notification_config_history` et endpoint
+  `GET /api/notification-configs/history` ; actions CREATED / UPDATED / DISABLED / ENABLED /
+  DELETED tracées avec auteur, propriétaire, société et indicateur d'action administrative.
+  L'IHM expose un historique des actions consultable.
+- Ajout des traductions associées (Flyway V257).
+
+**Tests exécutés**
+- Backend `mvn test` : **887 tests, 0 échec** (visibilité manager, réactivation sans rétroactif,
+  audit + notification du propriétaire à la désactivation et à la suppression, historique filtré).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** (confirmation administrateur, historique
+  des actions) ; `lint` OK ; `build` OK.
+
+### 2026-12-08 10:52:48 — Audit soc-100 : configuration de paiement, historisation et sécurité admin
+
+**Tâche**
+Vérification de l'implémentation de la configuration de paiement : opération réservée au
+username `admin`, historisation, notification email aux ADMIN, historisation des changements
+du mot de passe admin (formulaire ou BDD), coordonnées bancaires lues depuis la Google Sheet
+(A1 = IBAN, B1 = valeur).
+
+**Vérification**
+- **Accès admin uniquement** : endpoints `/api/subscription-billing/config` et
+  `/config/history` protégés par `hasRole('ADMIN')` + contrôle du username `admin` ;
+  route IHM `AdminAccountRoute` et menu limités à `admin`.
+- **Configuration de paiement** : carte/PayPal, clés, webhook, mode, essai/facturation,
+  devise, prix mensuel et coordonnées bancaires ; mise à jour enregistrée en base.
+- **Historisation** : chaque modification crée une entrée `payment_config_history`
+  (avant/après, auteur, date) et l'IHM affiche l'historique.
+- **Email** : après modification, notification envoyée à tous les utilisateurs actifs
+  de rôle `ADMIN`.
+- **Mot de passe admin** : changements via formulaire/réinitialisation historisés dans
+  `admin_password_history` ; les modifications directes en BDD sont détectées par le contrôle
+  périodique et notifiées par email à tous les ADMIN.
+- **Google Sheet** : URL configurée, lecture CSV des colonnes A/B ; la feuille actuelle fournit
+  bien l'IBAN en A1/B1 (valeur non recopiée dans ce journal).
+
+**Tests exécutés**
+- Backend `mvn test` : **887 tests, 0 échec** (accès admin, historique + emails configuration,
+  détection changement BDD et formulaire du mot de passe admin, lecture feuille bancaire).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:38:56 — Carte bancaire de la société pour payer les abonnements
+
+**Tâche**
+```
+paramettrer les infos CB de la société afin de payer les abonnements (facturation)
+```
+
+**Implémentation**
+- Nouvelle table Flyway `soc_payment_card` (une carte par société) : titulaire, marque, 4 derniers
+  chiffres, mois/année d'expiration et token technique. **Aucun numéro complet ni CVC n'est stocké.**
+- Endpoints `GET/PUT /api/subscription-billing/card` réservés aux rôles ADMIN/RESPONSIBLE_SOC,
+  avec isolation via `effectiveSocId` / `requireSocAccess`.
+- Validation backend : numéro Luhn, date d'expiration future, CVC 3-4 chiffres ; marque déduite
+  (VISA, MASTERCARD, AMEX).
+- Le paiement par CB exige une carte enregistrée et non expirée ; la référence du paiement devient
+  `CB **** <last4>`.
+- IHM Facturation : section **Carte bancaire de la société** (titulaire, numéro, expiration, CVC),
+  affichage masqué de la carte enregistrée, bouton CB désactivé tant qu'aucune carte n'est configurée.
+- Traductions ajoutées (Flyway V262).
+
+**Tests exécutés**
+- Backend `mvn test` : **895 tests, 0 échec** (validation carte, stockage masqué, refus du paiement
+  CB sans carte, prix Google Sheet B2-B5).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:52:28 — Activation/désactivation du paiement réel par le compte admin
+
+**Tâche**
+```
+le user avec username admin a la possibilité d'activer le vrai paiment de l'abonnement dans facturation via un btn active/desactive.
+```
+
+**Implémentation**
+- Endpoint admin `POST /api/subscription-billing/config/real-payment?enabled=true|false`,
+  réservé au rôle ADMIN et au username `admin` (même contrôle que la configuration de paiement).
+- Le basculement utilise le flag `billingEnabled` : lorsqu'il est désactivé, les paiements
+  d'abonnement sont bloqués ; lorsqu'il est activé, les boutons CB/PayPal sont disponibles.
+- Chaque basculement est historisé (`payment_config_history`) et notifié par email aux ADMIN.
+- L'IHM **Facturation** est désormais accessible au compte admin ; un bloc
+  **Paiement réel des abonnements** avec bouton **Activer/Désactiver** n'est affiché qu'au
+  username `admin`.
+- Aucun changement de schéma hors migration i18n V263.
+
+**Tests exécutés**
+- Backend `mvn test` : **897 tests, 0 échec** (bascule admin, refus non-admin, historique + email).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:58:49 — Paiements réels/simulés et purge des paiements simulés
+
+**Tâche**
+```
+chaque paiement doit avoir un champ indicant que ce paiment est reel ou similé.
+ca doit apparaitre dans la liste des paiements d'un responsable soc.
+le responsable soc peut supprimer tous les paiements simulés via un btn et confirmation.
+```
+
+**Implémentation**
+- Migration Flyway : `payment.simulated` (défaut TRUE pour l'historique) et
+  `payment_config.real_payment_enabled` (défaut FALSE).
+- Le bouton admin **Paiement réel** bascule désormais `real_payment_enabled` (et non la
+  facturation) ; chaque nouveau paiement est marqué **Réel** ou **Simulé** selon ce flag.
+- `PaymentDto` expose `simulated` ; la liste des paiements de la Facturation affiche
+  **Réel / Simulé**.
+- Nouveau endpoint `DELETE /api/subscription-billing/payments/simulated?socId=...` accessible
+  au Responsable SOC/ADMIN, avec isolation société.
+- L'IHM Facturation affiche le bouton **Supprimer les paiements simulés** (Responsable SOC)
+  avec confirmation, puis recharge la liste.
+- Traductions ajoutées (Flyway V265).
+
+**Tests exécutés**
+- Backend `mvn test` : **899 tests, 0 échec** (paiement simulé par défaut, réel quand le flag
+  est actif, suppression des paiements simulés, bascule admin + historique/email).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 12:04:41 — Plusieurs cartes bancaires par société
+
+**Tâche**
+```
+un responsable soc peut avoir plusieurs CB
+il peut mettre une par défaut
+il peut activer / désactiver une CB
+il ne peut pas tout désactiver
+```
+
+**Implémentation**
+- Migration V266 : `soc_payment_card` passe à plusieurs cartes par société avec `active`
+  et `is_default` ; la carte existante est conservée (active + par défaut).
+- Endpoints : `GET/POST /cards`, `POST /cards/{id}/default`, `POST /cards/{id}/active`.
+- Règles backend : une seule carte par défaut, une carte inactive ne peut pas être par défaut,
+  désactivation de la dernière carte active refusée, réaffectation automatique du défaut si besoin.
+- IHM Facturation : liste des cartes, badge **Par défaut**, statut actif/inactif, boutons
+  **Définir par défaut**, **Activer/Désactiver**, formulaire d'ajout. Le paiement CB utilise
+  la carte active par défaut.
+- Traductions ajoutées (Flyway V267).
+
+**Tests exécutés**
+- Backend `mvn test` : **901 tests, 0 échec** (création multi-cartes, défaut unique, activation/
+  désactivation, refus de désactiver la dernière carte active).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-09 17:42:46 — Stripe CLI : « stripe: command not found » (test local des webhooks)
+
+**Tâche**
+```
+stripe listen --forward-to localhost:8080/api/public/stripe/webhook
+stripe: command not found
+```
+
+**Réponse / solution**
+- La CLI Stripe n'est pas installée (Windows / git-bash) : le webhook
+  `/api/public/stripe/webhook` ne peut donc pas être relayé en local.
+- Installation Windows : `winget install --id Stripe.StripeCLI -e` (ou
+  `scoop install stripe`), puis rouvrir le terminal.
+- Authentification : `stripe login`.
+- Relais local : `stripe listen --forward-to localhost:8080/api/public/stripe/webhook`.
+- La CLI affiche un secret `whsec_...` **propre au relais local** ; le coller dans
+  IHM admin → Paramètres de paiement → « Secret webhook carte » (différent du secret du
+  Dashboard Stripe).
+- Correspondance des clés : `sk_test_...` → « Clé secrète carte » ; `pk_test_...` →
+  « Clé publique carte ».
+- Pour une vraie destination : URL `<backend>/api/public/stripe/webhook`.
+
+Aucun code modifié ; pas de test applicatif requis (tâche d'environnement/outillage).
+
+### 2026-12-09 17:42:46 — Répartition des clés de paiement : Google Sheet vs BDD (avis)
+
+**Tâche**
+```
+que pensez vous si je met :
+Clé publique carte : dans le fichier google sheet
+Clé secrète carte : en bdd
+Identifiant client PayPal : dans le fichier google sheet
+Secret PayPal : en bdd crypté
+```
+
+**Avis**
+- Le principe « public → Google Sheet / secrets → BDD » est cohérent : la clé publiable
+  Stripe (`pk_...`) et le client id PayPal ne sont pas des secrets.
+- MAIS l'état actuel stocke **déjà** les 4 valeurs en base (`payment_config`), et les
+  secrets (`cardSecretKey`, `cardWebhookSecret`, `paypalSecret`) en **clair** (aucun
+  chiffrement) — `SubscriptionBillingService.java:432-442`. C'est le vrai point à corriger.
+- Recommandations :
+  1. **Chiffrer au repos** les secrets en BDD (AES-GCM, clé via variable d'env / secret
+     manager) — priorité.
+  2. Les clés publiques peuvent rester en BDD : l'historisation (`payment_config_history`)
+     et l'email ADMIN existent déjà ; un Google Sheet perd la traçabilité et ajoute une
+     dépendance réseau.
+  3. Éviter de disperser la config sur deux supports ; si le Sheet est retenu (déjà utilisé
+     pour banque/prix), documenter la source de vérité de chaque champ.
+  4. En prod, préférer un secret manager (Azure Key Vault) aux secrets BDD/Sheet.
+- PayPal : champs présents mais seul **Stripe Checkout** est réellement implémenté
+  (`StripeCheckoutService`) ; le secret PayPal n'est pas encore utilisé par un flux de paiement.
+
+Aucun code modifié ; décision d'architecture, pas de test.
+
+### 2026-12-09 17:42:46 — Hébergement SOC360 : recommandation qualité/prix
+
+**Tâche**
+```
+quel hebergement proposez vous pour soc360 avec une bonne qualité/prix ?
+```
+
+**Contexte actuel**
+- Backend Spring Boot conteneurisé sur **Azure Container Apps** (dev/prod).
+- **PostgreSQL** sur Azure Database for PostgreSQL (dev/prod).
+- Front React statique sur **GitHub Pages** ; email via SMTP Gmail.
+
+**Recommandation**
+- Rester **Azure** (cohérence, déjà en place) : Container Apps (scale-to-zero) + PostgreSQL
+  Flexible Server Burstable B1ms, ~20-40 €/mois selon charge ; bon rapport qualité/prix,
+  backups et SSL inclus.
+- Alternatives :
+  - **Railway / Render / Fly.io** : Docker simple + PostgreSQL managé, ~15-30 €/mois ;
+    très bon pour PME/démo.
+  - **Hetzner** (VPS + Docker + Caddy/Traefik + PostgreSQL) : le moins cher à l'échelle
+    (~5-10 €/mois) mais administration/sécurité/backups à gérer.
+  - **Scaleway / OVHcloud** (France) : souveraineté RGPD, prix corrects, PostgreSQL managé.
+- Front : GitHub Pages gratuit suffit ; sinon Cloudflare Pages / Netlify.
+- Email : remplacer un Gmail perso par un service transactionnel (Brevo, Postmark, Mailgun)
+  pour la délivrabilité.
+- Critères : RGPD/localisation, sauvegardes, TLS, gestion des secrets (Key Vault), coût prévisible.
+
+Aucun code modifié ; conseil, pas de test.
+
+### 2026-12-09 17:42:46 — Stripe : remplir la configuration de la destination webhook
+
+**Tâche**
+```
+aidez moi a remplir :
+Configurer la destination ... Nom de la destination ... URL d'endpoint ... Description ...
+Événements de : Votre compte ; Style de charge utile : Instantané ;
+Version de l'API : 2026-11-18.endive ; Écoute : 7 événements
+```
+
+**Valeurs proposées**
+- **Événements de** : `Votre compte`.
+- **Style de charge utile** : `Instantané` (snapshot) — OK.
+- **Version de l'API** : `2026-11-18.endive` — OK (le backend lit `type`,
+  `data.object.metadata` et `amount_total`, stables).
+- **Écoute** : garder **uniquement `checkout.session.completed`** ; le code n'exploite que cet
+  événement (`StripeWebhookController.java:28`). Les autres n'ont aucun effet (bruit inutile) ;
+  si Stripe les garde par défaut, ils sont simplement ignorés.
+- **Nom de la destination** : `soc360` (ou `soc360-abonnements`).
+- **URL d'endpoint** :
+  - Prod : `https://esn360-backend-v2-prod.whiteforest-96ad5fb7.francecentral.azurecontainerapps.io/api/public/stripe/webhook`
+  - Dev/test : `https://esn360-backend-v2-dev.whiteforest-96ad5fb7.francecentral.azurecontainerapps.io/api/public/stripe/webhook`
+  - Local : URL de tunnel (ngrok / `stripe listen`) vers
+    `localhost:8080/api/public/stripe/webhook`.
+- **Description** : « Paiements Stripe des abonnements SOC360 — confirmation
+  checkout.session.completed vers le backend. »
+- Après création : copier le **Signing secret** `whsec_...` dans IHM admin → Paramètres de
+  paiement → « Secret webhook carte » (ne pas confondre avec `sk_...`, la clé secrète carte).
+
+Aucun code modifié ; configuration, pas de test.
+
+### 2026-12-10 09:28:04 — Feuille de facturation : relecture, doc, parsing Stripe/PayPal public et partage
+
+**Tâche**
+```
+relire le google sheet des param de facturation
+mettre ces infos comme exemple dans le doc_paiements.docx
+reorganiser le code par rapport à ca
+est ce que je peut faire en sorte que le fichier google sheet soit partagé que pour
+l'application soc360 et opencode pour le dev ?
+```
+
+**Relecture de la feuille** (`export?format=csv`, onglet courant)
+- En-têtes : `Abonnement | Prix | UNITE | BANQUE : | … | Stripe : | … | PayPal :`.
+- Abonnements (A/B/C) : `Ponctuel=1€`, `1 MOIS=1€`, `3 MOIS=2€`, `6 MOIS=3€`, `1 Année=4€`.
+- Bloc BANQUE (D/E) : `Titulaire du compte CB`, `IBAN`, `BIC`, `RIB`.
+- Bloc Stripe (F/G) : `Prestataire carte = Stripe`, `Clé publique carte = pk_test_…`,
+  `Clé secrète = sk_test_…`, `Destinations d'événements = …/api/public/stripe/webhook`,
+  `Clé secrète de signature = whsec_…`.
+- Bloc PayPal (H/I) : `Identifiant client PayPal` (valeur vide dans la feuille actuelle).
+- **Alerte sécurité** : la feuille est exportable en CSV **sans authentification** et contient
+  une clé secrète Stripe de test (`sk_test_…`) et un secret de signature (`whsec_…`) en clair.
+  Ils doivent être retirés de la feuille et saisis uniquement dans Paramètres de paiement (BDD).
+
+**Documentation** (`doc_paiement_cb.docx`, pas `doc_paiements.docx`)
+- Tableau des zones aligné sur la feuille réelle : A/B/C (libellé/prix/unité), BANQUE D/E,
+  Stripe F/G, PayPal H/I.
+- Tableau des prix forfaitaires mis à jour avec les valeurs réelles : 1/2/3/4 € (B2–B5).
+- Ajout d'un **avertissement** (aucun secret dans la feuille) et d'un exemple de disposition.
+- §2 et §10 corrigés : valeurs publiques lues dans la Sheet (prix, banque, prestataire/clé
+  publique, identifiant PayPal), secrets en BDD ; cible de chiffrement AES-GCM conservée.
+- Secrets volontairement **masqués** dans le document (`sk_test_…`, `whsec_…`).
+
+**Réorganisation du code**
+- `BankDetailsSheetService.BankDetails` enrichi de 4 champs publics : `cardProvider`,
+  `cardPublicKey`, `stripeDestinationUrl`, `paypalClientId`.
+- `parse(...)` reconnaît les libellés des blocs Stripe/PayPal (`PRESTATAIRE CARTE`,
+  `CLE PUBLIQUE CARTE`, `DESTINATIONS D'EVENEMENTS`, `IDENTIFIANT CLIENT PAYPAL`) ;
+  les libellés de **secrets** (`Clé secrète`, `Clé secrète de signature`) sont explicitement
+  ignorés : aucun secret n'est lu depuis la feuille.
+- `SubscriptionBillingService.toConfigDto` : les valeurs publiques de la feuille priment sur
+  la BDD (repli BDD si absentes) pour `cardProvider`, `cardPublicKey`, `paypalClientId`.
+  Les secrets restent lus/stokés en BDD (`sk_`, `whsec_`, secret PayPal) et ne sont jamais exposés.
+- Aucune migration Flyway (pas de changement de schéma) ; isolation multi-société inchangée.
+
+**Partage de la Google Sheet (réponse à la question)**
+- Tant que le backend lit la feuille via l'export CSV public, la feuille doit rester
+  « publiée sur le web / accessible par lien » : impossible de la restreindre sans casser la
+  lecture actuelle.
+- Pour ne la partager qu'avec l'application et le dev : utiliser un **compte de service Google**,
+  partager la feuille en lecture avec l'e-mail du compte de service (+ le compte Google du dev),
+  et faire lire le backend via l'**API Google Sheets authentifiée** (credentials du compte de
+  service). Cela nécessite une dépendance Google API + un secret de credentials, donc un
+  changement de code dédié (non réalisé ici).
+- Désactiver « Publier sur le web » / « Tout utilisateur disposant du lien » et supprimer
+  immédiatement les secrets de la feuille. Recommandation durable : laisser les secrets en BDD
+  (chiffrés) et ne mettre dans la feuille que les données publiques.
+
+**Tests exécutés**
+- Backend `mvn test` : **911 tests, 0 échec** (dont `BankDetailsSheetServiceTest` 9 tests :
+  lecture des blocs Stripe/PayPal publics et non-lecture des secrets ; `SubscriptionBillingServiceTest`
+  39 tests : priorité feuille pour les valeurs publiques + repli BDD).
+- Frontend non modifié.
+
+### 2026-12-10 10:45:13 — Paramètres de paiement : libellés « Prix Ponctuel » et « abonnements récurrents »
+
+**Tâche**
+```
+parametres-paiement
+user admin
+
+remplacer "Prix mensuel" par "Prix Ponctuel" : on paye une seule fois.
+remplacer "Prix des abonnements" par "Prix des abonnements récurents" : ca se repete chaque mois, 3 mois, 6 mois, 12 mois.
+
+changer le code en conséquence.
+```
+
+**Implémentation**
+- Migration Flyway `V275__i18n_payment_price_labels.sql` (UPDATE des traductions) :
+  - `PaymentSettings.monthlyPrice` → « Prix Ponctuel » / « One-time price » / « سعر لمرة واحدة ».
+  - `PaymentSettings.prices` → « Prix des abonnements récurrents » / « Recurring subscription prices » /
+    « أسعار الاشتراكات المتكررة ».
+  - `PaymentSettings.priceHint` ajusté : référence au « prix ponctuel × durée ».
+- Frontend `src/i18n/messages.ts` : mêmes libellés en repli (fr/en/ar) + ajout des clés
+  `PaymentSettings.prices`, `priceHint`, `price1Month`, `price3Months`, `price6Months`,
+  `price12Months`, `bankDbSource`.
+- Backend : message de validation cohérent (« Le prix ponctuel ne peut pas être négatif ») et
+  commentaires alignés ; aucune modification de champ, d'API ni de schéma autre que la migration i18n.
+- Doc `doc_paiement_cb.docx` : « prix des abonnements récurrents », « prix ponctuel × durée » et
+  dépannage mis à jour.
+- Aucun changement de logique de calcul : le prix ponctuel reste le tarif de repli
+  (`prix ponctuel × durée`) si aucun forfait récurrent n'est renseigné.
+
+**Tests exécutés**
+- Backend `mvn test` : **916 tests, 0 échec** (migration V275 valide).
+- Frontend `npm.cmd run lint` OK ; `npm.cmd test` : 70 fichiers / **636 tests OK** ; `npm.cmd run build` OK.
+
+### 2026-12-10 11:52:19 — Déploiement front : erreurs de test corrigées et lint des artefacts ignoré
+
+**Tâche**
+```
+corriger le deploiement du front :
+
+Found 2439 warnings and 0 errors.
+...
+TypeError: __vite_ssr_import_3__.socsApi.logoUrl is not a function
+  at src/components/SocLogoField.tsx:53
+...
+TypeError: Cannot read properties of undefined (reading 'type')
+  at src/pages/Billing.tsx:98
+```
+
+**Implémentation**
+- `Settings.test.tsx` : le mock de `../api/socs` ne fournissait pas `logoUrl` (ni `removeLogo`),
+  d'où l'erreur `socsApi.logoUrl is not a function` dans `SocLogoField` quand `hasLogo` est vrai.
+  Ajout de `logoUrl` (résout `blob:logo`) et `removeLogo` au mock.
+- `Billing.tsx` : le tableau de bord filtrait `data` en supposant chaque élément défini
+  (`d.type`), d'où `Cannot read properties of undefined`. Filtrage préalable des entrées
+  vides (type guard) et accès optionnels (`d?.type`, `d?.status`, `d?.totalTtc`).
+- `.oxlintrc.json` : ajout de `ignorePatterns` (`docs/**`, `dist/**`, `dist-azure/**`,
+  `dist-prod/**`, `coverage/**`, `node_modules/**`) pour ne plus linter les artefacts de build :
+  le lint du déploiement passe de ~2439 warnings (dont le bundle `docs/`) à 24 warnings source,
+  0 erreur.
+- Aucun changement de backend, de schéma ni de logique métier.
+
+**Tests exécutés**
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, plus aucune erreur
+  `logoUrl`/`reading 'type'` dans la sortie.
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
+
+### 2026-12-10 12:07:53 — Déploiement front : correction `kill EPERM` du pool Vitest (Windows)
+
+**Tâche**
+```
+corriger le deploiement du front :
+
+[vitest-pool]: Failed to terminate forks worker for test files ... Error: kill EPERM
+    errno: -4048,
+    code: 'EPERM',
+    syscall: 'kill'
+```
+
+**Cause**
+- Sur Windows, Vitest (pool `forks` par défaut) échoue parfois à terminer ses processus
+  workers (`child.kill()` → `EPERM -4048`), ce qui fait échouer le `npm test` du script
+  `deploy_front_to_gh_pages.sh` (`set -e`).
+
+**Implémentation**
+- `vite.config.ts` : pool de tests passé de `forks` à **`threads`** (workers en threads,
+  plus de processus enfants à tuer → plus d'`EPERM`).
+- `process.env.TZ = 'UTC'` défini au chargement de la config : le pool `threads` n'appliquait
+  plus `test.env.TZ` assez tôt, ce qui décalait les dates/heures des tests de fuseau ; ce
+  réglage rétablit un fuseau déterministe.
+- Aucune modification du backend ni du code applicatif.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, aucune erreur
+  `Failed to terminate forks worker`/`EPERM`.
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
+
+### 2026-12-10 12:15:05 — Déploiement front : erreur Billing résiduelle (`reading 'type'`)
+
+**Tâche**
+```
+corriger le deploiement du frontend :
+
+stderr | src/pages/Billing.test.tsx > ... exige un prix unitaire strictement positif
+TypeError: Cannot read properties of undefined (reading 'type')
+    at src/pages/Billing.tsx:115:51
+```
+
+**Cause**
+- Le premier correctif ne couvrait que le `useMemo` du tableau de bord. Le `useMemo` des
+  **revenus** (`Billing.tsx:115`) filtrait un élément `undefined` de `data` sans garde
+  (`d.type`, `d.issueDate`), d'où le `TypeError` restant.
+
+**Implémentation** (`src/pages/Billing.tsx`)
+- `revenue` : filtrage préalable des entrées vides (type guard) + accès optionnels
+  (`d?.type`, `d?.issueDate`).
+- `filtered` : garde `if (!d) return false` et `d.issueDate?.startsWith(...)`.
+- Mise à jour de liste : `prev.filter((d) => d?.id !== doc.id)`.
+- Aucun changement de backend, de schéma ni de logique métier.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, plus aucun
+  `TypeError: Cannot read properties of undefined (reading 'type')` dans la sortie.
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
+
+### 2026-12-10 12:27:43 — Scripts sdsoc360 : ne sauvegarder/déployer que les dépôts modifiés
+
+**Tâche**
+```
+voici la commande de save et deploiement du code soc360, que je vais taper :
+sdsoc360 soc-100 facturation stripe4
+...
+changer les scripts afin qu'on ne sauve ni deploie un repo s'il n'a pas été modifié.
+actuellement, une partie du code est dans soc360-doc/_env.sh
+```
+
+**Implémentation** (`soc360-doc/_env.sh`)
+- Nouveaux helpers :
+  - `soc360_proj_modified <dir>` : vrai si `git status --porcelain` non vide
+    (`core.fileMode=false` pour ignorer le bruit de mode Windows) **ou** s'il existe des
+    commits non poussés (`@{u}..HEAD`).
+  - `getProjsSoc360Modified` : liste les projets de `getProjsSoc360Dev` réellement modifiés.
+- `save_projs_soc360` et `deploy_projs_soc360` : acceptent une liste explicite de projets ;
+  sans liste, ils utilisent les seuls projets modifiés. Si aucun n'est modifié, ils
+  affichent « aucun dépôt modifié » et ne font rien.
+- `sdsoc360` : calcule **une seule fois** la liste des dépôts modifiés (avant le commit) puis
+  la passe à la sauvegarde, au déploiement, au miroir bitbucket et au miroir mza. Le backend
+  (ou tout dépôt non modifié) n'est donc ni commité ni déployé.
+- `save_projs_soc360_bitbucket` / `save_projs_soc360_mza` : ne recopient/committent/poussent
+  que `soc360-back-java` / `soc360-front-react` s'ils sont modifiés ; commit/push seulement si
+  le miroir a réellement des changements.
+
+**Tests exécutés**
+- `bash -n soc360-doc/_env.sh` : syntaxe OK.
+- Test à blanc (helpers surchargés, sans commit/push) :
+  - dépôts cleans → « aucun dépôt modifié, rien à sauvegarder/déployer » ;
+  - dépôt modifié → `save_projs`/`deploy_proj` reçoivent bien ce seul dépôt.
+- Détection réelle : `soc360-doc` et `soc360-front-react` modifiés, `soc360-back-java` clean
+  → seuls doc + front seront sauvés/déployés au prochain `sdsoc360`.
+- Pas de changement backend/Flyway.
+
+### 2026-12-10 12:39:30 — Scripts sdsoc360 : fin de `xargs` et test « modifié » juste avant le commit
+
+**Tâche**
+```
+d'abord corriger ca :
+sdsoc360 soc-100 facturation stripe4
+xargs: command too long
+sdsoc360 : aucun dépôt modifié, rien à sauvegarder ni déployer.
+
+--------
+
+ensuite modifier les scripts afin de tester si le repo a été modifié juste avant le commit.
+car le front est toujours modifié, au moins pour mettre à jour la date du "last commit".
+```
+
+**Implémentation** (`soc360-doc/_env.sh`)
+- **Correction `xargs: command too long`** : suppression de tous les `xargs` ; nouveau helper
+  `soc360_trim` (repliage de liste en bash pur) pour `getProjsSoc360Modified` et les miroirs.
+- **Test « modifié » juste avant le commit** : `save_projs_soc360` ne délègue plus à
+  `save_projs` ; elle boucle projet par projet et, après `majLastCommitFrontReact` + `git add .`,
+  teste `git diff --cached --quiet` **juste avant** `git commit`. Un dépôt sans changement est
+  ignoré (pas de commit/push) ; commit/push seulement s'il y a du contenu indexé.
+- Le front reste toujours concerné : `majLastCommitFrontReact` met à jour la date du dernier
+  commit, ce qui produit un changement indexé (comportement attendu).
+- `sdsoc360` ne pré-calcule plus la liste : elle laisse `save_projs_soc360` remplir
+  `SOC360_SAVED_PROJS` (dépôts réellement committés), puis `deploy_projs_soc360` et les miroirs
+  bitbucket/mza utilisent cette liste via `getProjsSoc360Saved` (repli sur les dépôts modifiés
+  si un déploiement est lancé seul).
+- Miroirs : `projs=$(soc360_trim "$filtered")` au lieu de `xargs`.
+
+**Tests exécutés**
+- `bash -n soc360-doc/_env.sh` : syntaxe OK.
+- Test réel sur deux dépôts Git temporaires (avec remotes locaux) :
+  - `p1` clean → « aucun changement à committer », log inchangé (pas de commit), pas déployé ;
+  - `p2` modifié → commit + push, `SOC360_SAVED_PROJS=p2`, seul `p2` déployé.
+- Détection réelle sans `xargs` : `[soc360-doc soc360-front-react]`, backend clean.
+- Pas de changement backend/Flyway.
